@@ -197,16 +197,46 @@ SuspendFor() {
     done
 }
 
+# Run screen command $2... described as $1, killed if it has not returned within
+# DRAW_TIMEOUT seconds, so a draw that never comes back costs one iteration
+# rather than the loop. A process stuck inside the kernel cannot be killed, so
+# the synced line before it is what shows where a lock-up happened.
+# (busybox 1.17 timeout takes the seconds as -t)
+DRAW_TIMEOUT=20
+Draw() {
+    what=$1
+    shift
+    Mark "drawing ${what}" "DEBUG"
+    ./bin/busybox_kobo timeout -t $DRAW_TIMEOUT -s KILL "$@" >>/tmp/debug.log 2>&1
+    draw_status=$?
+    if [ $draw_status -eq 137 ]; then
+        Mark "drawing ${what} did not finish within ${DRAW_TIMEOUT}s, killed it" "WARN"
+    elif [ $draw_status -ne 0 ]; then
+        ./scripts/log.sh "drawing ${what} failed (${draw_status})" "WARN"
+    fi
+}
+
 function ErrorOnCurl(){
     if [ "$trmnl_loop_ignore_curl_errors" = "true" ]; then
         ./scripts/log.sh "Ignoring curl error as per configuration"
         return
     fi
 
-    ./bin/fbink/fbdepth -r 0 >>/tmp/debug.log 2>&1
-    ./bin/fbink/fbink -q -g file=./bin/error.png,valign=CENTER,halign=CENTER,h=-2,w=0 -c -f >>/tmp/debug.log 2>&1
-    ./bin/fbink/fbink -m -y 5 "Retrieve TRMNL Display info failed ($curl_status)" >>/tmp/debug.log 2>&1
-    ./bin/fbink/fbdepth -r -1 >>/tmp/debug.log 2>&1
+    # Drawn in the screen's current rotation. Switching the framebuffer to
+    # landscape and full-flashing straight after is what this path used to do,
+    # and is where a Clara HD locked up with the old dashboard still showing
+    # (2026-11-29). The dashboard path never switches, so turn the image itself
+    # the way the dashboard is turned instead.
+    error_image=./bin/error.png
+    if [ "$trmnl_image_rotate" -ne 0 ]; then
+        if convert ./bin/error.png -rotate "$trmnl_image_rotate" /tmp/trmnl_error.png >>/tmp/debug.log 2>&1; then
+            error_image=/tmp/trmnl_error.png
+        else
+            ./scripts/log.sh "Could not rotate the error image, showing it unrotated" "WARN"
+        fi
+    fi
+    Draw "error image" ./bin/fbink/fbink -q -g file=${error_image},valign=CENTER,halign=CENTER,h=-2,w=0 -c -f
+    Draw "error message" ./bin/fbink/fbink -m -y 5 "Retrieve TRMNL Display info failed ($curl_status)"
 
     failures=$(cat "$FAILURE_COUNT_FILE" 2>/dev/null)
     failures=$(($(SaneSeconds "$failures" 0) + 1))
@@ -294,7 +324,10 @@ export rssi
 rssi=$(./scripts/getrssi.sh)
 
 # --fail so an HTTP error is not parsed as a payload, and time limits so a
-# stalled server cannot hold the radio on indefinitely
+# stalled server cannot hold the radio on indefinitely. A curl that fails
+# before writing leaves the last response in place, which would then be
+# logged (and parsed) as if it were this one's.
+rm -f /tmp/trmnl.json
 curl "${trmnl_apiurl}/display" -L --fail --connect-timeout 15 --max-time 30 \
     -H "ID: $trmnl_id" \
     -H "Access-Token: $trmnl_token" \
@@ -306,8 +339,13 @@ curl "${trmnl_apiurl}/display" -L --fail --connect-timeout 15 --max-time 30 \
     -o /tmp/trmnl.json >>/tmp/debug.log 2>&1
 curl_status=$?
 
-json_content=$(jq tojson /tmp/trmnl.json)
-./scripts/log.sh "TRMNL api display returned $curl_status with ${json_content:1:${#json_content}-2}" "DEBUG"
+if [ -s /tmp/trmnl.json ]; then
+    json_content=$(jq tojson /tmp/trmnl.json)
+    json_content=${json_content:1:${#json_content}-2}
+else
+    json_content="no response"
+fi
+./scripts/log.sh "TRMNL api display returned $curl_status with ${json_content}" "DEBUG"
 if [ $curl_status -ne 0 ]; then
     ErrorOnCurl
 else

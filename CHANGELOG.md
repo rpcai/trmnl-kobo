@@ -24,3 +24,24 @@ Read the log from the Clara HD lock-up on 2026-11-29 (frozen on a stale dashboar
 - [ ] Consider logging key presses in `watch_key.lua`, so a lock-up log shows whether stop/power was pressed
 
 ---
+
+## [2026-12-08] Session: lock-up log review
+
+### Summary
+Read the Clara HD log for Nov 30 11:07 to Dec 7 07:56: one run of 1227 refreshes, ended by a power hold. No refresh ran past its planned sleep. The Nov 30 error-screen fix held, with 83 failed refreshes drawn and recovered. The reported lock-ups were on Dec 5 and Dec 7. Wifi failed on the 06:31 wake and again on the 60s retry. The second failure then slept for the last server rate, which was the overnight 33522s (9.3h), so the error screen stayed up until a power tap. The retry is now capped at the 900s default.
+
+Wifi fails to get an IP on about 13% of wakes (30% at 06:00, 15-20% from 15:00 to 20:00). 157 of the 168 misses never reached DHCP within the 8s wait. Successful connects take 4-5s, with a tail out to 8s. 39 of 111 first failures also failed the 60s retry. A timeout now logs `wpa_state`, to tell a slow AP from a dead connect.
+
+### Changes
+- `src/TRMNL/trmnlloop.sh`: second and later failures retry after at most `DEFAULT_REFRESH` (900s)
+- `src/TRMNL/trmnlloop.sh`: the "No IP obtained" warning now includes `wpa_state`
+
+### Git Commits
+- `4209457` - Cap the second-failure retry at the default refresh
+
+### Next Steps
+- [ ] Deploy `trmnlloop.sh` to the Kobo and set `ConnectedGracePeriod` to 12 (20s total, enough for the 15s association limit plus DHCP)
+- [ ] After a few days, tally `wpa_state` on the "No IP obtained" lines and compare the miss rate with the 13% baseline
+- [ ] If misses are DISCONNECTED/INACTIVE, look at the AP side (evening peak, band steering) rather than the wait
+
+---

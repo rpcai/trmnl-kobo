@@ -281,8 +281,13 @@ grace=$trmnl_loop_connected_grace_period
 case "$grace" in # "null" if missing from config.json
     '' | *[!0-9]*) grace=0 ;;
 esac
-./scripts/wait-for-ip.sh $((8 + grace)) >>/tmp/debug.log 2>&1 ||
-    ./scripts/log.sh "No IP obtained, trying to reach TRMNL anyway" "WARN"
+if ! ./scripts/wait-for-ip.sh $((8 + grace)) >>/tmp/debug.log 2>&1; then
+    # Where the bring-up got to: SCANNING/ASSOCIATING means the AP was slow to
+    # answer (more ConnectedGracePeriod helps), COMPLETED means DHCP was slow,
+    # DISCONNECTED/INACTIVE means it was never going to connect.
+    wpa_state=$(wpa_cli status 2>/dev/null | sed -n 's/^wpa_state=//p')
+    ./scripts/log.sh "No IP obtained (wpa_state=${wpa_state:-unknown}), trying to reach TRMNL anyway" "WARN"
+fi
 
 
 # Check if the battery directory exists

@@ -246,8 +246,12 @@ function ErrorOnCurl(){
         # One quick retry, the network is often back within the minute
         retry_in=$FIRST_RETRY_DELAY
     else
-        # Still down, settle back to whatever rate the server last asked for
+        # Still down, settle back to whatever rate the server last asked for,
+        # but no longer than the default. The last rate is often the overnight
+        # sleep, and a wifi miss on the morning wake then slept the error screen
+        # for another 9.3h (2026-12-05 and 2026-12-07 on the Clara HD).
         retry_in=$(SaneSeconds "$(cat "$LAST_REFRESH_FILE" 2>/dev/null)" $DEFAULT_REFRESH)
+        [ "$retry_in" -gt $DEFAULT_REFRESH ] && retry_in=$DEFAULT_REFRESH
     fi
 
     ./scripts/log.sh "Failure ${failures}, suspending for ${retry_in}s" "WARN"
